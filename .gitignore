@@ -1,0 +1,5 @@
+/target
+/dist
+*.pfx
+*.msix
+Cargo.lock
