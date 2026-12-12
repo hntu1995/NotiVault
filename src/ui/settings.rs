@@ -188,7 +188,11 @@ pub fn render_settings(
                 } else {
                     for app in ignored_apps {
                         ui.horizontal(|ui| {
-                            ui.label(RichText::new(&app.app_name).strong());
+                            ui.label(
+                                RichText::new(&app.app_name)
+                                    .strong()
+                                    .color(pal.text_primary),
+                            );
                             ui.label(
                                 RichText::new(format!("({})", app.app_id))
                                     .size(11.5)
@@ -206,14 +210,20 @@ pub fn render_settings(
 
             // Capture & Diagnostics
             section_card(ui, pal, pal.success, s.sec_diagnostics, |ui| {
-                ui.label(s.status_line(status));
-                ui.label(if packaged {
-                    s.diag_msix_yes
-                } else {
-                    s.diag_msix_no
-                });
-                ui.label(s.sqlite_store_line(db_path));
-                ui.label(s.stored_notifications_line(total_count, pinned_count));
+                ui.label(RichText::new(s.status_line(status)).color(pal.text_primary));
+                ui.label(
+                    RichText::new(if packaged {
+                        s.diag_msix_yes
+                    } else {
+                        s.diag_msix_no
+                    })
+                    .color(pal.text_secondary),
+                );
+                ui.label(RichText::new(s.sqlite_store_line(db_path)).color(pal.text_secondary));
+                ui.label(
+                    RichText::new(s.stored_notifications_line(total_count, pinned_count))
+                        .color(pal.text_primary),
+                );
 
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {

@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
@@ -12,6 +13,38 @@ fn main() -> eframe::Result<()> {
     if std::env::args().any(|a| a == "--self-check") {
         let code = run_self_check();
         std::process::exit(code);
+    }
+
+    let args: Vec<String> = std::env::args().collect();
+    if let Some(pos) = args.iter().position(|a| a == "--demo-screenshots") {
+        let out_dir = args
+            .get(pos + 1)
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("docs/images"));
+        let allow_quit = Arc::new(AtomicBool::new(false));
+        let (icon_rgba, icon_w, icon_h) = generate_app_icon_rgba();
+        let viewport = egui::ViewportBuilder::default()
+            .with_title("NotiVault")
+            .with_inner_size([1080.0, 720.0])
+            .with_min_inner_size([680.0, 460.0])
+            .with_icon(egui::IconData {
+                rgba: icon_rgba,
+                width: icon_w,
+                height: icon_h,
+            });
+        let options = eframe::NativeOptions {
+            viewport,
+            ..Default::default()
+        };
+        return eframe::run_native(
+            "NotiVault",
+            options,
+            Box::new(move |cc| {
+                Ok(Box::new(NotiVaultApp::new_demo_screenshotter(
+                    cc, out_dir, allow_quit,
+                )))
+            }),
+        );
     }
 
     #[cfg(windows)]

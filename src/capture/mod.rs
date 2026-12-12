@@ -21,6 +21,21 @@ pub struct CaptureHandle {
 }
 
 impl CaptureHandle {
+    /// Creates an inert handle for offline demo/screenshot rendering without touching OS DBs.
+    pub fn demo_static() -> Self {
+        let (wake_tx, _wake_rx) = mpsc::channel();
+        Self {
+            status: Arc::new(Mutex::new(CaptureStatus::Active {
+                source: CaptureSource::WpnDb,
+            })),
+            paused: Arc::new(AtomicBool::new(false)),
+            prefer_wpndb_fallback: Arc::new(AtomicBool::new(false)),
+            packaged: false,
+            shutdown: Arc::new(AtomicBool::new(true)),
+            wake_tx,
+        }
+    }
+
     pub fn current_status(&self) -> CaptureStatus {
         self.status
             .lock()
