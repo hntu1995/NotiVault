@@ -6,16 +6,15 @@
   xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
   IgnorableNamespaces="uap uap3 rescap">
 
-  <!-- Replace Identity Name & Publisher before Store submission -->
   <Identity
-    Name="NotiVault.NotificationHistory"
-    Publisher="CN=NotiVaultDeveloper"
-    Version="0.1.0.0"
+    Name="hntu1995.NotiVault-NotificationHistory"
+    Publisher="CN=D253D1A8-135B-45EA-BF00-97D5AEB86634"
+    Version="1.0.0.0"
     ProcessorArchitecture="x64" />
 
   <Properties>
-    <DisplayName>NotiVault — Windows 11 Notification History</DisplayName>
-    <PublisherDisplayName>NotiVault</PublisherDisplayName>
+    <DisplayName>NotiVault - Notification History</DisplayName>
+    <PublisherDisplayName>hntu1995</PublisherDisplayName>
     <Logo>Assets\StoreLogo.png</Logo>
   </Properties>
 
@@ -25,6 +24,7 @@
 
   <Resources>
     <Resource Language="en-us" />
+    <Resource Language="vi-vn" />
   </Resources>
 
   <Applications>
@@ -33,9 +33,9 @@
       Executable="notivault.exe"
       EntryPoint="Windows.FullTrustApplication">
       <uap:VisualElements
-        DisplayName="NotiVault"
-        Description="Lightweight Rust notification history viewer, search, pin, and filter utility for Windows 11."
-        BackgroundColor="#202020"
+        DisplayName="NotiVault - Notification History"
+        Description="Fast, 100% offline Windows 11 notification history viewer with instant search, pinning, per-app filtering, color themes, and English/Vietnamese UI."
+        BackgroundColor="#0F172A"
         Square150x150Logo="Assets\Square150x150Logo.png"
         Square44x44Logo="Assets\Square44x44Logo.png">
         <uap:DefaultTile
@@ -43,7 +43,7 @@
           Wide310x150Logo="Assets\Wide310x150Logo.png"
           Square71x71Logo="Assets\Square71x71Logo.png"
           Square310x310Logo="Assets\Square310x310Logo.png" />
-        <uap:SplashScreen Image="Assets\SplashScreen.png" BackgroundColor="#202020" />
+        <uap:SplashScreen Image="Assets\SplashScreen.png" BackgroundColor="#0F172A" />
       </uap:VisualElements>
     </Application>
   </Applications>
