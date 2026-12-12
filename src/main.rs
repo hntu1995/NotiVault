@@ -29,8 +29,8 @@ fn main() -> eframe::Result<()> {
     let (icon_rgba, icon_w, icon_h) = generate_app_icon_rgba();
     let viewport = egui::ViewportBuilder::default()
         .with_title("NotiVault")
-        .with_inner_size([920.0, 640.0])
-        .with_min_inner_size([640.0, 420.0])
+        .with_inner_size([980.0, 680.0])
+        .with_min_inner_size([680.0, 460.0])
         .with_icon(egui::IconData {
             rgba: icon_rgba,
             width: icon_w,

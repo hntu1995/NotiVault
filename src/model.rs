@@ -76,6 +76,90 @@ impl ThemeMode {
     }
 }
 
+/// Color accent theme preset.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AccentPreset {
+    Ocean,
+    Aurora,
+    Emerald,
+    Sunset,
+}
+
+impl Default for AccentPreset {
+    fn default() -> Self {
+        Self::Ocean
+    }
+}
+
+impl AccentPreset {
+    pub const ALL: [AccentPreset; 4] = [
+        AccentPreset::Ocean,
+        AccentPreset::Aurora,
+        AccentPreset::Emerald,
+        AccentPreset::Sunset,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            AccentPreset::Ocean => "ocean",
+            AccentPreset::Aurora => "aurora",
+            AccentPreset::Emerald => "emerald",
+            AccentPreset::Sunset => "sunset",
+        }
+    }
+
+    pub fn from_str(s: &str) -> Self {
+        match s {
+            "aurora" => AccentPreset::Aurora,
+            "emerald" => AccentPreset::Emerald,
+            "sunset" => AccentPreset::Sunset,
+            _ => AccentPreset::Ocean,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            AccentPreset::Ocean => "Ocean Blue",
+            AccentPreset::Aurora => "Aurora Violet",
+            AccentPreset::Emerald => "Emerald Mint",
+            AccentPreset::Sunset => "Sunset Rose",
+        }
+    }
+}
+
+/// UI language preference.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Language {
+    #[default]
+    English,
+    Vietnamese,
+}
+
+impl Language {
+    pub const ALL: [Language; 2] = [Language::English, Language::Vietnamese];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Language::English => "en",
+            Language::Vietnamese => "vi",
+        }
+    }
+
+    pub fn from_str(s: &str) -> Self {
+        match s {
+            "vi" => Language::Vietnamese,
+            _ => Language::English,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Language::English => "English",
+            Language::Vietnamese => "Tiếng Việt",
+        }
+    }
+}
+
 /// Notification produced by a capture backend prior to persistence.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RawNotification {
@@ -146,8 +230,11 @@ pub struct AppSettings {
     /// Retention period in days (`0` = keep forever).
     pub retention_days: u32,
     pub theme: ThemeMode,
+    pub accent: AccentPreset,
+    pub language: Language,
     pub capture_paused: bool,
     pub prefer_wpndb_fallback: bool,
+    pub onboarding_seen: bool,
 }
 
 impl Default for AppSettings {
@@ -155,8 +242,11 @@ impl Default for AppSettings {
         Self {
             retention_days: 30,
             theme: ThemeMode::System,
+            accent: AccentPreset::Ocean,
+            language: Language::English,
             capture_paused: false,
             prefer_wpndb_fallback: false,
+            onboarding_seen: false,
         }
     }
 }

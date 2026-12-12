@@ -5,8 +5,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use rusqlite::{params, Connection, OptionalExtension, Result as SqlResult};
 
 use crate::model::{
-    AppSettings, AppSummary, CaptureSource, IgnoredApp, NotificationRecord, QueryFilter,
-    RawNotification, ThemeMode,
+    AccentPreset, AppSettings, AppSummary, CaptureSource, IgnoredApp, Language,
+    NotificationRecord, QueryFilter, RawNotification, ThemeMode,
 };
 
 pub struct Store {
@@ -324,11 +324,20 @@ impl Store {
         if let Some(val) = self.get_setting("theme")? {
             settings.theme = ThemeMode::from_str(&val);
         }
+        if let Some(val) = self.get_setting("accent")? {
+            settings.accent = AccentPreset::from_str(&val);
+        }
+        if let Some(val) = self.get_setting("language")? {
+            settings.language = Language::from_str(&val);
+        }
         if let Some(val) = self.get_setting("capture_paused")? {
             settings.capture_paused = val == "1" || val.eq_ignore_ascii_case("true");
         }
         if let Some(val) = self.get_setting("prefer_wpndb_fallback")? {
             settings.prefer_wpndb_fallback = val == "1" || val.eq_ignore_ascii_case("true");
+        }
+        if let Some(val) = self.get_setting("onboarding_seen")? {
+            settings.onboarding_seen = val == "1" || val.eq_ignore_ascii_case("true");
         }
         Ok(settings)
     }
@@ -345,6 +354,8 @@ impl Store {
                 settings.retention_days.to_string()
             ])?;
             stmt.execute(params!["theme", settings.theme.as_str()])?;
+            stmt.execute(params!["accent", settings.accent.as_str()])?;
+            stmt.execute(params!["language", settings.language.as_str()])?;
             stmt.execute(params![
                 "capture_paused",
                 if settings.capture_paused { "1" } else { "0" }
@@ -356,6 +367,10 @@ impl Store {
                 } else {
                     "0"
                 }
+            ])?;
+            stmt.execute(params![
+                "onboarding_seen",
+                if settings.onboarding_seen { "1" } else { "0" }
             ])?;
         }
         tx.commit()
@@ -531,8 +546,11 @@ mod tests {
         let custom = AppSettings {
             retention_days: 90,
             theme: ThemeMode::Dark,
+            accent: AccentPreset::Aurora,
+            language: Language::Vietnamese,
             capture_paused: true,
             prefer_wpndb_fallback: true,
+            onboarding_seen: true,
         };
         store.save_settings(&custom).unwrap();
         assert_eq!(store.load_settings().unwrap(), custom);

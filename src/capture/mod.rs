@@ -74,6 +74,7 @@ pub fn start_capture(
     store: Arc<Mutex<Store>>,
     ctx: egui::Context,
     dirty_flag: Arc<AtomicBool>,
+    window_visible: Arc<AtomicBool>,
     initial_paused: bool,
     initial_prefer_wpndb: bool,
 ) -> CaptureHandle {
@@ -107,7 +108,7 @@ pub fn start_capture(
     thread::Builder::new()
         .name("notivault-capture".to_string())
         .spawn(move || {
-            run_retention_once(&store, &dirty_flag, &ctx);
+            run_retention_once(&store, &dirty_flag, &window_visible, &ctx);
             let mut last_cleanup = Instant::now();
 
             // If MSIX-packaged and fallback not preferred, try official WinRT listener first.
@@ -124,10 +125,10 @@ pub fn start_capture(
                         }
                     },
                 );
-                ctx.request_repaint();
+                request_repaint_if_visible(&window_visible, &ctx);
 
                 let mut on_batch = |items| {
-                    persist_batch(&store, &dirty_flag, &ctx, items);
+                    persist_batch(&store, &dirty_flag, &window_visible, &ctx, items);
                 };
 
                 let outcome = winrt::run_winrt_loop(
@@ -141,7 +142,7 @@ pub fn start_capture(
                     winrt::WinRtOutcome::Stopped => return,
                     winrt::WinRtOutcome::PermissionRequired => {
                         set_status(&thread_status, CaptureStatus::PermissionRequired);
-                        ctx.request_repaint();
+                        request_repaint_if_visible(&window_visible, &ctx);
                         // Wait until user either shuts down or enables WPN DB fallback
                         while !thread_shutdown.load(Ordering::Relaxed)
                             && !thread_fallback.load(Ordering::Relaxed)
@@ -157,7 +158,7 @@ pub fn start_capture(
                             &thread_status,
                             CaptureStatus::Unavailable(format!("{err}; falling back to WPN DB")),
                         );
-                        ctx.request_repaint();
+                        request_repaint_if_visible(&window_visible, &ctx);
                     }
                 }
             }
@@ -167,6 +168,7 @@ pub fn start_capture(
                 &store,
                 &ctx,
                 &dirty_flag,
+                &window_visible,
                 &thread_status,
                 &thread_paused,
                 &thread_shutdown,
@@ -191,6 +193,7 @@ fn run_wpndb_loop(
     store: &Arc<Mutex<Store>>,
     ctx: &egui::Context,
     dirty_flag: &Arc<AtomicBool>,
+    window_visible: &Arc<AtomicBool>,
     status: &Arc<Mutex<CaptureStatus>>,
     paused: &Arc<AtomicBool>,
     shutdown: &Arc<AtomicBool>,
@@ -202,7 +205,7 @@ fn run_wpndb_loop(
             status,
             CaptureStatus::Unavailable("LOCALAPPDATA is not set".to_string()),
         );
-        ctx.request_repaint();
+        request_repaint_if_visible(window_visible, ctx);
         return;
     };
 
@@ -211,7 +214,7 @@ fn run_wpndb_loop(
 
     while !shutdown.load(Ordering::Relaxed) {
         if last_cleanup.elapsed() >= Duration::from_secs(3600) {
-            run_retention_once(store, dirty_flag, ctx);
+            run_retention_once(store, dirty_flag, window_visible, ctx);
             *last_cleanup = Instant::now();
         }
 
@@ -236,13 +239,13 @@ fn run_wpndb_loop(
                 match wpndb::read_wpndb_snapshot(&db_path) {
                     Ok(items) => {
                         last_sig = current_sig;
-                        persist_batch(store, dirty_flag, ctx, items);
+                        persist_batch(store, dirty_flag, window_visible, ctx, items);
                     }
                     Err(err) => {
                         // Missing file on fresh OS install or transient lock; keep retrying cleanly
                         if !db_path.exists() {
                             set_status(status, CaptureStatus::Unavailable(err));
-                            ctx.request_repaint();
+                            request_repaint_if_visible(window_visible, ctx);
                         }
                     }
                 }
@@ -263,6 +266,7 @@ fn run_wpndb_loop(
 fn persist_batch(
     store: &Arc<Mutex<Store>>,
     dirty_flag: &Arc<AtomicBool>,
+    window_visible: &Arc<AtomicBool>,
     ctx: &egui::Context,
     items: Vec<crate::model::RawNotification>,
 ) {
@@ -273,23 +277,34 @@ fn persist_batch(
         if let Ok(inserted) = guard.insert_batch(&items) {
             if inserted > 0 {
                 dirty_flag.store(true, Ordering::Release);
-                ctx.request_repaint();
+                request_repaint_if_visible(window_visible, ctx);
             }
         }
     }
 }
 
-fn run_retention_once(store: &Arc<Mutex<Store>>, dirty_flag: &Arc<AtomicBool>, ctx: &egui::Context) {
+fn run_retention_once(
+    store: &Arc<Mutex<Store>>,
+    dirty_flag: &Arc<AtomicBool>,
+    window_visible: &Arc<AtomicBool>,
+    ctx: &egui::Context,
+) {
     if let Ok(guard) = store.lock() {
         if let Ok(settings) = guard.load_settings() {
             if let Ok(deleted) = guard.run_retention_cleanup(current_unix_ms(), settings.retention_days)
             {
                 if deleted > 0 {
                     dirty_flag.store(true, Ordering::Release);
-                    ctx.request_repaint();
+                    request_repaint_if_visible(window_visible, ctx);
                 }
             }
         }
+    }
+}
+
+fn request_repaint_if_visible(window_visible: &Arc<AtomicBool>, ctx: &egui::Context) {
+    if window_visible.load(Ordering::Relaxed) {
+        ctx.request_repaint();
     }
 }
 

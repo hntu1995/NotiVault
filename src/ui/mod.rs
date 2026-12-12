@@ -1,4 +1,6 @@
 pub mod feed;
+pub mod guide;
+pub mod i18n;
 pub mod settings;
 pub mod theme;
 
@@ -10,15 +12,24 @@ use egui::{CornerRadius, Frame, Margin, RichText};
 
 use crate::capture::{start_capture, CaptureHandle};
 use crate::model::{
-    AppSettings, AppSummary, IgnoredApp, NotificationRecord, QueryFilter,
+    AccentPreset, AppSettings, AppSummary, IgnoredApp, NotificationRecord, QueryFilter,
 };
 use crate::store::{current_unix_ms, Store};
 use crate::tray::{create_tray, extract_hwnd, TrayController};
 use crate::ui::feed::{render_feed, render_sidebar, render_top_bar, FeedAction};
+use crate::ui::guide::{render_guide, GuideAction, GuideState};
+use crate::ui::i18n::tr;
 use crate::ui::settings::{render_settings, SettingsAction};
 use crate::ui::theme::{
     apply_dwm_dark_titlebar, apply_win11_theme, configure_fonts, resolve_dark_mode, Palette,
 };
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ActiveView {
+    Feed,
+    Settings,
+    Guide,
+}
 
 pub struct NotiVaultApp {
     store: Arc<Mutex<Store>>,
@@ -27,6 +38,7 @@ pub struct NotiVaultApp {
     hwnd: isize,
     allow_quit: Arc<AtomicBool>,
     dirty_flag: Arc<AtomicBool>,
+    window_visible: Arc<AtomicBool>,
 
     settings: AppSettings,
     filter: QueryFilter,
@@ -36,10 +48,11 @@ pub struct NotiVaultApp {
     total_count: i64,
     pinned_count: i64,
 
-    show_settings: bool,
+    active_view: ActiveView,
+    guide_state: GuideState,
     confirm_clear_unpinned: bool,
     palette: Palette,
-    last_dark_applied: Option<bool>,
+    last_theme_key: Option<(bool, AccentPreset)>,
     toast_banner: Option<(String, Instant)>,
     last_tray_status: String,
 }
@@ -56,15 +69,17 @@ impl NotiVaultApp {
         let settings = store.load_settings().unwrap_or_default();
         let dark = resolve_dark_mode(settings.theme);
         apply_dwm_dark_titlebar(hwnd, dark);
-        let palette = apply_win11_theme(&cc.egui_ctx, dark);
+        let palette = apply_win11_theme(&cc.egui_ctx, dark, settings.accent);
 
         let store = Arc::new(Mutex::new(store));
         let dirty_flag = Arc::new(AtomicBool::new(true));
+        let window_visible = Arc::new(AtomicBool::new(true));
 
         let capture = Arc::new(start_capture(
             Arc::clone(&store),
             cc.egui_ctx.clone(),
             Arc::clone(&dirty_flag),
+            Arc::clone(&window_visible),
             settings.capture_paused,
             settings.prefer_wpndb_fallback,
         ));
@@ -75,8 +90,16 @@ impl NotiVaultApp {
             Arc::clone(&capture),
             Arc::clone(&allow_quit),
             Arc::clone(&dirty_flag),
+            Arc::clone(&window_visible),
+            settings.language,
         )
         .ok();
+
+        let initial_view = if settings.onboarding_seen {
+            ActiveView::Feed
+        } else {
+            ActiveView::Guide
+        };
 
         let mut app = Self {
             store,
@@ -85,6 +108,8 @@ impl NotiVaultApp {
             hwnd,
             allow_quit,
             dirty_flag,
+            window_visible,
+            last_theme_key: Some((dark, settings.accent)),
             settings,
             filter: QueryFilter::default(),
             notifications: Vec::new(),
@@ -92,10 +117,10 @@ impl NotiVaultApp {
             ignored_apps: Vec::new(),
             total_count: 0,
             pinned_count: 0,
-            show_settings: false,
+            active_view: initial_view,
+            guide_state: GuideState::default(),
             confirm_clear_unpinned: false,
             palette,
-            last_dark_applied: Some(dark),
             toast_banner: None,
             last_tray_status: String::new(),
         };
@@ -125,21 +150,23 @@ impl NotiVaultApp {
 
     fn sync_theme(&mut self, ctx: &egui::Context) {
         let dark = resolve_dark_mode(self.settings.theme);
-        if self.last_dark_applied != Some(dark) {
-            self.palette = apply_win11_theme(ctx, dark);
+        let key = (dark, self.settings.accent);
+        if self.last_theme_key != Some(key) {
+            self.palette = apply_win11_theme(ctx, dark, self.settings.accent);
             apply_dwm_dark_titlebar(self.hwnd, dark);
-            self.last_dark_applied = Some(dark);
+            self.last_theme_key = Some(key);
         }
     }
 
     fn sync_tray_status(&mut self) {
+        let s = tr(self.settings.language);
         let status = self.capture.current_status();
-        let label = status.label();
+        let label = s.status_label(&status);
         let paused = self.capture.is_paused();
-        let key = format!("{label}|{paused}");
+        let key = format!("{label}|{paused}|{}", self.settings.language.as_str());
         if key != self.last_tray_status {
             if let Some(ref tray) = self.tray {
-                tray.update_status(&label, paused);
+                tray.update_status(&label, paused, self.settings.language);
             }
             self.last_tray_status = key;
         }
@@ -156,30 +183,57 @@ impl NotiVaultApp {
         self.toast_banner = Some((msg.into(), Instant::now() + Duration::from_secs(2)));
     }
 
+    fn save_current_settings(&mut self) {
+        if let Ok(mut guard) = self.store.lock() {
+            let _ = guard.save_settings(&self.settings);
+        }
+    }
+
     fn handle_feed_actions(&mut self, actions: Vec<FeedAction>) {
+        let s = tr(self.settings.language);
         for action in actions {
             match action {
                 FeedAction::SearchChanged => {
+                    self.active_view = ActiveView::Feed;
                     self.reload_from_store();
                 }
                 FeedAction::SelectApp(app_id) => {
                     self.filter.app_id = app_id;
-                    self.show_settings = false;
+                    self.active_view = ActiveView::Feed;
                     self.reload_from_store();
                 }
                 FeedAction::TogglePinnedOnly => {
                     self.filter.pinned_only = !self.filter.pinned_only;
-                    self.show_settings = false;
+                    self.active_view = ActiveView::Feed;
+                    self.reload_from_store();
+                }
+                FeedAction::ClearFilters => {
+                    self.filter.search.clear();
+                    self.filter.app_id = None;
+                    self.filter.pinned_only = false;
+                    self.active_view = ActiveView::Feed;
                     self.reload_from_store();
                 }
                 FeedAction::RefreshNow => {
                     self.capture.trigger_refresh();
                     self.reload_from_store();
-                    self.show_banner("Refreshed notification feed");
+                    self.show_banner(s.toast_refreshed);
                 }
                 FeedAction::OpenSettings => {
-                    self.show_settings = !self.show_settings;
+                    self.active_view = if self.active_view == ActiveView::Settings {
+                        ActiveView::Feed
+                    } else {
+                        ActiveView::Settings
+                    };
                     self.confirm_clear_unpinned = false;
+                }
+                FeedAction::OpenGuide => {
+                    if self.active_view == ActiveView::Guide {
+                        self.active_view = ActiveView::Feed;
+                    } else {
+                        self.guide_state.step = 0;
+                        self.active_view = ActiveView::Guide;
+                    }
                 }
                 FeedAction::CopyNotification(id) => {
                     if let Some(item) = self.notifications.iter().find(|n| n.id == id) {
@@ -191,8 +245,8 @@ impl NotiVaultApp {
                             format!("{}\n{}", item.title, item.body)
                         };
                         match arboard::Clipboard::new().and_then(|mut cb| cb.set_text(text)) {
-                            Ok(()) => self.show_banner("Copied notification to clipboard"),
-                            Err(e) => self.show_banner(format!("Clipboard error: {e}")),
+                            Ok(()) => self.show_banner(s.toast_copied),
+                            Err(e) => self.show_banner(s.clipboard_error(&e.to_string())),
                         }
                     }
                 }
@@ -210,7 +264,7 @@ impl NotiVaultApp {
                         self.filter.app_id = None;
                     }
                     self.reload_from_store();
-                    self.show_banner(format!("Ignored {app_name}"));
+                    self.show_banner(s.ignored_app_toast(&app_name));
                 }
                 FeedAction::DeleteNotification(id) => {
                     if let Ok(guard) = self.store.lock() {
@@ -220,11 +274,9 @@ impl NotiVaultApp {
                 }
                 FeedAction::EnableWpnDbFallback => {
                     self.settings.prefer_wpndb_fallback = true;
-                    if let Ok(mut guard) = self.store.lock() {
-                        let _ = guard.save_settings(&self.settings);
-                    }
+                    self.save_current_settings();
                     self.capture.enable_wpndb_fallback();
-                    self.show_banner("Switched capture to WPN DB fallback");
+                    self.show_banner(s.toast_wpndb_switched);
                 }
             }
         }
@@ -235,10 +287,9 @@ impl NotiVaultApp {
             match action {
                 SettingsAction::UpdateSettings(next) => {
                     self.settings = next;
-                    if let Ok(mut guard) = self.store.lock() {
-                        let _ = guard.save_settings(&self.settings);
-                    }
+                    self.save_current_settings();
                     self.sync_theme(ctx);
+                    self.sync_tray_status();
                 }
                 SettingsAction::RunCleanupNow => {
                     let deleted = if let Ok(guard) = self.store.lock() {
@@ -249,7 +300,8 @@ impl NotiVaultApp {
                         0
                     };
                     self.reload_from_store();
-                    self.show_banner(format!("Cleanup removed {deleted} expired item(s)"));
+                    let s = tr(self.settings.language);
+                    self.show_banner(s.cleanup_removed(deleted));
                 }
                 SettingsAction::ClearUnpinned => {
                     let deleted = if let Ok(guard) = self.store.lock() {
@@ -258,7 +310,8 @@ impl NotiVaultApp {
                         0
                     };
                     self.reload_from_store();
-                    self.show_banner(format!("Cleared {deleted} unpinned item(s)"));
+                    let s = tr(self.settings.language);
+                    self.show_banner(s.cleared_unpinned(deleted));
                 }
                 SettingsAction::UnignoreApp(app_id) => {
                     if let Ok(guard) = self.store.lock() {
@@ -266,15 +319,45 @@ impl NotiVaultApp {
                     }
                     self.capture.trigger_refresh();
                     self.reload_from_store();
-                    self.show_banner("Restored app to feed");
+                    let s = tr(self.settings.language);
+                    self.show_banner(s.toast_restored_app);
                 }
                 SettingsAction::TogglePause => {
                     let next_paused = !self.capture.is_paused();
                     self.capture.set_paused(next_paused);
                     self.settings.capture_paused = next_paused;
-                    if let Ok(mut guard) = self.store.lock() {
-                        let _ = guard.save_settings(&self.settings);
-                    }
+                    self.save_current_settings();
+                    self.sync_tray_status();
+                }
+                SettingsAction::OpenGuide => {
+                    self.guide_state.step = 0;
+                    self.active_view = ActiveView::Guide;
+                }
+            }
+        }
+    }
+
+    fn handle_guide_actions(&mut self, ctx: &egui::Context, actions: Vec<GuideAction>) {
+        for action in actions {
+            match action {
+                GuideAction::Close => {
+                    self.settings.onboarding_seen = true;
+                    self.save_current_settings();
+                    self.active_view = ActiveView::Feed;
+                }
+                GuideAction::UpdateTheme(mode) => {
+                    self.settings.theme = mode;
+                    self.save_current_settings();
+                    self.sync_theme(ctx);
+                }
+                GuideAction::UpdateAccent(preset) => {
+                    self.settings.accent = preset;
+                    self.save_current_settings();
+                    self.sync_theme(ctx);
+                }
+                GuideAction::UpdateLanguage(lang) => {
+                    self.settings.language = lang;
+                    self.save_current_settings();
                     self.sync_tray_status();
                 }
             }
@@ -284,12 +367,16 @@ impl NotiVaultApp {
 
 impl eframe::App for NotiVaultApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        // Minimize to tray instead of quitting when user clicks X
         if ctx.input(|i| i.viewport().close_requested())
             && !self.allow_quit.load(Ordering::SeqCst)
         {
+            self.window_visible.store(false, Ordering::Release);
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+        }
+
+        if ctx.input(|i| i.viewport().focused.unwrap_or(false)) {
+            self.window_visible.store(true, Ordering::Relaxed);
         }
 
         if self.dirty_flag.load(Ordering::Acquire) {
@@ -307,24 +394,27 @@ impl eframe::App for NotiVaultApp {
         }
 
         let pal = self.palette;
+        let lang = self.settings.language;
         let status = self.capture.current_status();
 
         let mut feed_actions = Vec::new();
         let mut settings_actions = Vec::new();
+        let mut guide_actions = Vec::new();
 
         egui::TopBottomPanel::top("top_bar")
             .frame(
                 Frame::new()
-                    .fill(pal.window_bg)
-                    .inner_margin(Margin::symmetric(12, 10)),
+                    .fill(pal.header_bg)
+                    .inner_margin(Margin::symmetric(14, 10)),
             )
             .show(ctx, |ui| {
                 feed_actions.extend(render_top_bar(
                     ui,
                     &pal,
+                    lang,
                     &mut self.filter.search,
-                    self.filter.pinned_only,
-                    self.show_settings,
+                    self.active_view == ActiveView::Settings,
+                    self.active_view == ActiveView::Guide,
                     &status,
                 ));
             });
@@ -333,19 +423,19 @@ impl eframe::App for NotiVaultApp {
             egui::TopBottomPanel::bottom("toast_banner")
                 .frame(
                     Frame::new()
-                        .fill(pal.card_bg)
-                        .inner_margin(Margin::symmetric(12, 6)),
+                        .fill(pal.accent_soft)
+                        .inner_margin(Margin::symmetric(14, 6)),
                 )
                 .show(ctx, |ui| {
-                    ui.label(RichText::new(msg).size(12.5).color(pal.accent));
+                    ui.label(RichText::new(msg).size(12.5).strong().color(pal.accent));
                 });
         }
 
         egui::SidePanel::left("apps_sidebar")
             .resizable(true)
-            .default_width(210.0)
-            .min_width(170.0)
-            .max_width(300.0)
+            .default_width(225.0)
+            .min_width(180.0)
+            .max_width(310.0)
             .frame(
                 Frame::new()
                     .fill(pal.sidebar_bg)
@@ -355,6 +445,7 @@ impl eframe::App for NotiVaultApp {
                 feed_actions.extend(render_sidebar(
                     ui,
                     &pal,
+                    lang,
                     &self.filter.app_id,
                     self.filter.pinned_only,
                     self.total_count,
@@ -368,10 +459,20 @@ impl eframe::App for NotiVaultApp {
                 Frame::new()
                     .fill(pal.window_bg)
                     .corner_radius(CornerRadius::ZERO)
-                    .inner_margin(Margin::symmetric(14, 10)),
+                    .inner_margin(Margin::symmetric(16, 12)),
             )
-            .show(ctx, |ui| {
-                if self.show_settings {
+            .show(ctx, |ui| match self.active_view {
+                ActiveView::Guide => {
+                    guide_actions.extend(render_guide(
+                        ui,
+                        &pal,
+                        &mut self.guide_state,
+                        &self.settings,
+                        &status,
+                        self.capture.packaged,
+                    ));
+                }
+                ActiveView::Settings => {
                     let db_path = self
                         .store
                         .lock()
@@ -391,14 +492,20 @@ impl eframe::App for NotiVaultApp {
                         self.pinned_count,
                         &mut self.confirm_clear_unpinned,
                     ));
-                } else {
+                }
+                ActiveView::Feed => {
                     let search_active = !self.filter.search.trim().is_empty()
                         || self.filter.app_id.is_some()
                         || self.filter.pinned_only;
                     feed_actions.extend(render_feed(
                         ui,
                         &pal,
+                        lang,
                         &self.notifications,
+                        self.total_count,
+                        self.pinned_count,
+                        self.app_summaries.len(),
+                        self.filter.pinned_only,
                         search_active,
                     ));
                 }
@@ -409,6 +516,16 @@ impl eframe::App for NotiVaultApp {
         }
         if !settings_actions.is_empty() {
             self.handle_settings_actions(ctx, settings_actions);
+        }
+        if !guide_actions.is_empty() {
+            self.handle_guide_actions(ctx, guide_actions);
+        }
+    }
+
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.capture.shutdown();
+        if let Some(mut tray) = self.tray.take() {
+            tray.remove();
         }
     }
 }
